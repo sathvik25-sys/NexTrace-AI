@@ -1,103 +1,107 @@
-import os
+"""Evaluate NexTrace Investigator against the simulator's ground truth.
+
+Usage (from the project root):
+    python tests/evaluate_ai.py
+
+For each scenario it runs the detector and the LLM RUNS times on different
+random variations of the incident. The LLM must output a root-cause category;
+a run counts as correct only if the category matches the ground truth AND the
+report was not cut off by the token limit.
+
+Outputs:
+    reports/<scenario>_report.md   first report of each scenario (also used by
+                                   the app as an offline fallback)
+    reports/ai_evaluation.csv      summary table
+    reports/ai_evaluation.md       the same table, ready to paste in the README
+"""
+
 import csv
+import sys
+import time
+from pathlib import Path
 
-from src.incident_engine import simulate_incident
-from src.investigator import investigate_incident
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
 
+from src.incident_engine import SCENARIOS, detect_incident, simulate_incident  # noqa: E402
+from src.investigator import MODEL, investigate  # noqa: E402
 
-SCENARIOS = [
-    "normal",
-    "database_failure",
-    "high_cpu",
-    "faulty_deployment"
-]
-
-EXPECTED_KEYWORDS = {
-    "normal": ["normal", "no incident", "no abnormal"],
-    "database_failure": ["database", "connection refused"],
-    "high_cpu": ["cpu", "saturation"],
-    "faulty_deployment": ["configuration", "invalid"]
-}
-
-
-def evaluate_report(scenario, report):
-
-    report_lower = report.lower()
-
-    keywords = EXPECTED_KEYWORDS[scenario]
-
-    if scenario == "normal":
-        return any(word in report_lower for word in keywords)
-
-    return all(word in report_lower for word in keywords)
+REPORT_DIR = ROOT / "reports"
+RUNS = 3
+PAUSE_SECONDS = 2  # stay well below the 40 requests/minute limit
 
 
 def main():
-
-    os.makedirs("reports", exist_ok=True)
-
-    results = []
+    REPORT_DIR.mkdir(exist_ok=True)
+    rows = []
 
     for scenario in SCENARIOS:
-
         print("\n" + "=" * 60)
-        print("INVESTIGATING:", scenario)
+        print("SCENARIO:", scenario)
         print("=" * 60)
 
-        incident = simulate_incident(scenario)
+        detector_correct = ai_correct = truncated = api_errors = 0
 
-        # Ground truth is not passed to the AI.
-        report = investigate_incident(incident)
+        for run in range(RUNS):
+            incident = simulate_incident(scenario, seed=run)
 
-        filename = f"reports/{scenario}_report.txt"
+            if detect_incident(incident) == incident["ground_truth"]:
+                detector_correct += 1
 
-        with open(filename, "w", encoding="utf-8") as file:
-            file.write(report)
+            try:
+                out = investigate(incident)  # ground truth is not passed to the AI
+            except Exception as error:
+                api_errors += 1
+                print(f"  run {run + 1}: API error: {error}")
+                continue
 
-        passed = evaluate_report(scenario, report)
+            is_truncated = out["truncated"]
+            is_correct = out["category"] == incident["ground_truth"] and not is_truncated
+            ai_correct += is_correct
+            truncated += is_truncated
+            print(
+                f"  run {run + 1}: category={out['category']} "
+                f"truncated={is_truncated} -> {'PASS' if is_correct else 'FAIL'}"
+            )
 
-        results.append({
+            if run == 0 and not is_truncated:
+                (REPORT_DIR / f"{scenario}_report.md").write_text(out["report"], encoding="utf-8")
+
+            time.sleep(PAUSE_SECONDS)
+
+        rows.append({
             "scenario": scenario,
-            "expected_root_cause": incident["ground_truth"],
-            "keyword_check": "PASS" if passed else "REVIEW",
-            "report_file": filename
+            "runs": RUNS,
+            "detector_correct": detector_correct,
+            "ai_correct": ai_correct,
+            "ai_truncated": truncated,
+            "api_errors": api_errors,
+            "ai_accuracy": f"{ai_correct / RUNS:.0%}",
         })
 
-        print("Evaluation:", "PASS" if passed else "REVIEW")
-        print("Report saved:", filename)
-
-    with open(
-        "reports/ai_evaluation.csv",
-        "w",
-        newline="",
-        encoding="utf-8"
-    ) as file:
-
-        writer = csv.DictWriter(
-            file,
-            fieldnames=results[0].keys()
-        )
-
+    with open(REPORT_DIR / "ai_evaluation.csv", "w", newline="", encoding="utf-8") as file:
+        writer = csv.DictWriter(file, fieldnames=rows[0].keys())
         writer.writeheader()
-        writer.writerows(results)
+        writer.writerows(rows)
+
+    lines = [
+        f"Model: `{MODEL}` · {RUNS} runs per scenario",
+        "",
+        "| Scenario | Detector correct | AI correct | AI truncated | API errors | AI accuracy |",
+        "|---|---|---|---|---|---|",
+    ]
+    for r in rows:
+        lines.append(
+            f"| {r['scenario']} | {r['detector_correct']}/{r['runs']} | "
+            f"{r['ai_correct']}/{r['runs']} | {r['ai_truncated']} | "
+            f"{r['api_errors']} | {r['ai_accuracy']} |"
+        )
+    table = "\n".join(lines)
+    (REPORT_DIR / "ai_evaluation.md").write_text(table + "\n", encoding="utf-8")
 
     print("\n" + "=" * 60)
-    print("AI INVESTIGATION EVALUATION")
-    print("=" * 60)
-
-    for result in results:
-        print(
-            result["scenario"],
-            ":", result["keyword_check"]
-        )
-
-    passed_count = sum(
-        r["keyword_check"] == "PASS"
-        for r in results
-    )
-
-    print(f"\nKeyword checks passed: {passed_count}/{len(results)}")
-    print("Results saved to reports/ai_evaluation.csv")
+    print(table)
+    print("\nSaved: reports/ai_evaluation.csv and reports/ai_evaluation.md")
 
 
 if __name__ == "__main__":
