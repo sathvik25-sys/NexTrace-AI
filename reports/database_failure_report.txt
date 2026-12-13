@@ -1,0 +1,38 @@
+1. INCIDENT SUMMARY
+An order processing request triggered a cascade of failures originating from an inability to establish database connections. The Order Service received a request but could not persist the order, and the Payment Service could not retrieve transaction data. Both services depend on the Database Service, which reported zero active connections and refused new ones.
+
+2. AFFECTED SERVICES
+- **Database Service**: Directly affected — zero active connections, connection refused errors.
+- **Order Service**: Directly affected — failed to save order; depends on Database Service and Payment Service.
+- **Payment Service**: Directly affected — failed to retrieve transaction; depends on Database Service.
+- **Cart Service**: Indirectly at risk — depends on Database Service; no errors observed in this event but would be impacted if the database remains unavailable.
+
+3. PROBABLE ROOT CAUSE
+The Database Service is unavailable or rejecting connections (evidenced by `database_connections: 0` and "Database connection refused" log). This single point of failure propagates to all dependent services (Order, Payment, Cart), causing the observed application errors. The root cause is the loss of database connectivity, not the application logic itself.
+
+4. SUPPORTING EVIDENCE
+- **Log**: `"ERROR: Database connection refused"` — direct indication of DB connectivity failure.
+- **Log**: `"ERROR: Payment service failed to retrieve transaction"` — Payment Service cannot read from DB.
+- **Log**: `"ERROR: Order service failed to save order"` — Order Service cannot write to DB.
+- **Metric**: `"database_connections": 0` — confirms no active connections to the database.
+- **Metric**: `"error_rate": 45` — high error rate consistent with systemic DB outage.
+- **Dependency Graph**: Both Order Service and Payment Service list Database Service as a dependency, explaining the correlated failures.
+
+5. IMPACT ANALYSIS
+- **Order processing**: Completely blocked — orders cannot be saved, payments cannot be verified.
+- **Payment operations**: Transaction retrieval failing — refunds, confirmations, reconciliations impacted.
+- **Cart Service**: Currently silent but will fail on any DB-dependent operation (e.g., checkout, persistence).
+- **User experience**: High latency (2500ms response time) and 45% error rate indicate severe degradation.
+- **Business impact**: Revenue loss, failed transactions, potential data inconsistency if retries occur without idempotency.
+
+6. RECOMMENDED ACTIONS
+1. **Immediate**: Investigate Database Service health — check process status, network connectivity, connection pool exhaustion, disk space, and logs.
+2. **Immediate**: Verify database server is running and accepting connections on the expected port/host.
+3. **Short-term**: Restart Database Service if stalled; scale connection pool or increase max connections if saturated.
+4. **Short-term**: Implement circuit breakers in Order and Payment Services to fail fast and reduce cascade load.
+5. **Medium-term**: Add health checks and alerts for `database_connections == 0` and connection refusal errors.
+6. **Medium-term**: Evaluate read replicas or fallback mechanisms for Payment Service transaction lookups.
+7. **Post-incident**: Conduct postmortem to determine why DB became unavailable (config change, OOM, network partition, etc.).
+
+7. CONFIDENCE
+**High** — The evidence consistently points to database connectivity loss as the root cause: zero connections, explicit "connection refused" log, and correlated failures in all services that depend on the database. No evidence suggests application-level bugs, resource exhaustion (CPU is low), or external dependency issues beyond the database. Uncertainty remains only on *why* the database refused connections (internal failure vs. network vs. config), but the causal chain from DB unavailability to service errors is well-supported.

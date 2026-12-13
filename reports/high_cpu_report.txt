@@ -1,0 +1,68 @@
+# INCIDENT INVESTIGATION REPORT
+
+## 1. INCIDENT SUMMARY
+The application is experiencing a severe performance degradation event characterized by critical CPU saturation (96%), elevated response latency (3,200ms), and an 18% error rate culminating in request timeouts. The incident began with CPU usage exceeding thresholds, followed by progressively increasing response latency, and ultimately resulted in request timeouts. The Product service is confirmed operational via log entry, but the system-wide metrics indicate a resource exhaustion condition affecting request processing capacity.
+
+## 2. AFFECTED SERVICES
+**Directly Affected (Inferred from Metrics):**
+- The service(s) hosting the monitored endpoints — CPU, response time, and error metrics are aggregate or host-level; the specific service emitting these metrics is not identified in evidence.
+
+**Potentially Affected (Via Dependency Graph):**
+- **Cart Service** — depends on Product Service and Database Service. If the saturated resource hosts Product Service or Database Service, Cart Service will experience downstream latency/errors.
+- **Order Service** — depends on Payment Service and Database Service. Same downstream risk if Database Service or Payment Service is impacted.
+- **Payment Service** — depends on Database Service. Vulnerable to Database Service degradation.
+
+**Status of Product Service:** Log shows "Product service running" — no direct evidence of failure, but no performance metrics specific to it are provided.
+
+## 3. PROBABLE ROOT CAUSE
+**CPU Saturation (96% usage) leading to request processing starvation and timeout cascades.**
+
+**Reasoning:**
+- CPU usage at 96% is the earliest warning indicator (log: "CPU usage exceeded threshold").
+- High CPU directly explains increasing response latency (3,200ms) as threads contend for CPU time.
+- Request timeouts follow naturally when processing time exceeds client/server timeout thresholds.
+- 18% error rate aligns with timeout-induced failures and potential circuit-breaker or retry storms.
+- No evidence of database connection exhaustion (25 connections — no baseline for comparison), memory pressure, or network issues.
+- The dependency graph shows all services rely on Database Service; if the saturated host runs the database, all services are impacted. If it runs an application service, its direct consumers suffer.
+
+**Critical Distinction:** CPU saturation is the *observed resource bottleneck*. The *underlying trigger* (e.g., traffic spike, inefficient query, runaway loop, GC thrashing) **cannot be determined from supplied evidence**. Do not conflate the bottleneck with the trigger.
+
+## 4. SUPPORTING EVIDENCE
+| Evidence | Quote / Value | Relevance |
+|----------|---------------|-----------|
+| Log (Warning) | `"WARNING: CPU usage exceeded threshold"` | First indicator; confirms CPU breach |
+| Log (Warning) | `"WARNING: Response latency increasing"` | Direct symptom of CPU contention |
+| Log (Error) | `"ERROR: Request timeout detected"` | Terminal symptom; requests exceed timeout |
+| Metric | `cpu_usage: 96` | Quantifies saturation level |
+| Metric | `response_time: 3200` | Confirms severe latency (3.2s) |
+| Metric | `error_rate: 18` | Quantifies failure rate |
+| Log (Info) | `"INFO: Product service running"` | Confirms Product Service process alive; does not imply healthy performance |
+
+## 5. IMPACT ANALYSIS
+- **User-facing:** High latency (3.2s) and 18% error rate → failed checkouts, cart operations, order placement.
+- **Cascading Risk:** All services depend on Database Service. If DB host is saturated, **entire application** degrades.
+- **Cart Service** directly calls Product Service — if Product Service host is saturated, Cart fails.
+- **Order & Payment Services** depend on Database Service — DB saturation blocks orders and payments.
+- **Timeouts** may trigger retries, amplifying load (retry storm), worsening CPU saturation.
+- **No evidence** of data loss or corruption.
+
+## 6. RECOMMENDED ACTIONS
+**Immediate (Triage):**
+1. **Identify the saturated host/service** — correlate CPU metric source (container, pod, VM) with service deployment topology.
+2. **Scale horizontally** — add instances of the CPU-bound service if stateless.
+3. **Implement request shedding / rate limiting** at ingress to prevent retry storms.
+4. **Increase timeout thresholds temporarily** only if downstream latency is proven transient (risky).
+
+**Short-term (Stabilization):**
+5. **Profile CPU usage** (flame graphs, top threads) on the saturated host to identify hot code paths.
+6. **Review recent deployments/config changes** to the affected service.
+7. **Check Database Service** — if DB is the bottleneck, analyze slow queries, connection pooling, index usage.
+8. **Validate database_connections: 25** against pool limits and baseline.
+
+**Long-term (Prevention):**
+9. **Set CPU-based autoscaling policies** with headroom (e.g., scale at 70%).
+10. **Implement circuit breakers** on all service-to-service calls (Cart→Product, Order→Payment, all→DB).
+11. **Add per-service RED metrics** (Rate, Errors, Duration) to isolate future incidents.
+12. **Conduct load testing** with CPU profiling to establish capacity baselines.
+
+## 7. CONFID

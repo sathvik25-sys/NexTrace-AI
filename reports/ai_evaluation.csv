@@ -1,0 +1,5 @@
+scenario,expected_root_cause,keyword_check,report_file
+normal,normal,PASS,reports/normal_report.txt
+database_failure,database_failure,PASS,reports/database_failure_report.txt
+high_cpu,high_cpu,PASS,reports/high_cpu_report.txt
+faulty_deployment,faulty_deployment,PASS,reports/faulty_deployment_report.txt
