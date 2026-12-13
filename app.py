@@ -1,122 +1,71 @@
 import streamlit as st
 import pandas as pd
 from datetime import datetime
-
+from html import escape
 from src.incident_engine import simulate_incident, detect_incident
 from src.investigator import investigate_incident
 
-
-# --------------------------------------------------
-# PAGE CONFIGURATION
-# --------------------------------------------------
-
-st.set_page_config(
-    page_title="NexTrace Console | Incident Investigation",
-    page_icon="🔍",
-    layout="wide"
-)
-
-
-# --------------------------------------------------
-# SESSION STATE
-# --------------------------------------------------
-
-if "history" not in st.session_state:
-    st.session_state.history = []
-
-if "latest_incident" not in st.session_state:
-    st.session_state.latest_incident = None
-
-if "remediation_status" not in st.session_state:
-    st.session_state.remediation_status = None  # None | "approved" | "rejected"
-
+st.set_page_config(page_title="NexTrace AI | Command Center", page_icon="◈", layout="wide")
+for key, default in {"history": [], "latest_incident": None, "remediation_status": None}.items():
+    if key not in st.session_state:
+        st.session_state[key] = default
 
 def clear_previous_result():
     st.session_state.latest_incident = None
     st.session_state.remediation_status = None
 
+st.markdown("""<style>
+:root {color-scheme:dark;}
+.stApp {background: radial-gradient(ellipse at 85% 0%, #14223d 0%, #090e19 43%); color:#e5edf8;}
+[data-testid="stHeader"] {background:transparent;}
+[data-testid="stSidebar"] {background:#0d1422; border-right:1px solid #263449;}
+[data-testid="stSidebar"] * {color:#dce7f5;}
+.block-container {max-width:1440px;padding-top:3rem;padding-bottom:2rem;}
+[data-testid="stMarkdownContainer"] {color:#dce7f5; font-family:Inter,Segoe UI,sans-serif;}
+[data-testid="stMarkdownContainer"] h1,[data-testid="stMarkdownContainer"] h2,[data-testid="stMarkdownContainer"] h3 {color:#f1f5ff;letter-spacing:-.035em;}
+[data-testid="stCaptionContainer"] p {color:#9aacc5;}
+[data-testid="stMetric"] {background:#111b2b;border:1px solid #26374e;border-radius:14px;padding:18px;min-height:105px;}
+[data-testid="stMetricLabel"], [data-testid="stMetricValue"] {color:#e5edf8;}
+[data-testid="stMetricValue"] {font-size:1.65rem;}
+[data-testid="stVerticalBlockBorderWrapper"] {border-color:#26374e;}
+.stButton button,.stDownloadButton button {border-radius:9px;border:1px solid #344760;background:#16243a;color:#e5edf8;transition:all .18s;}
+.stButton button:hover,.stDownloadButton button:hover {border-color:#22d3ee;color:#67e8f9;}
+.stButton button[kind="primary"] {background:#22d3ee;color:#071421;border:0;font-weight:700;}
+.stButton button:disabled {opacity:.45;}
+[data-baseweb="select"] > div,[data-baseweb="input"] {background:#111b2b;color:#e5edf8;border-color:#344760;}
+[data-baseweb="tab-list"] {gap:12px;border-bottom:1px solid #26374e;}
+[data-baseweb="tab"] {color:#a7b8d0;}
+[data-baseweb="tab"][aria-selected="true"] {color:#67e8f9;}
+.hero {padding:30px 32px;border:1px solid #30435f;border-radius:20px;background:linear-gradient(115deg,#101d30,#182344 75%,#252047);margin-bottom:20px;}
+.eyebrow {font-size:11px;letter-spacing:.18em;font-weight:700;color:#67e8f9;}
+.hero h1 {font-size:clamp(27px,4vw,43px);margin:10px 0;color:#f4f7ff;line-height:1.1;}
+.hero p {color:#a8bad2;margin:10px 0 20px;}
+.badge {display:inline-block;border:1px solid #38516a;border-radius:30px;padding:6px 11px;font-size:11px;color:#bdeaf4;margin:3px 6px 3px 0;}
+.brand {font-size:25px;font-weight:800;letter-spacing:-1px;color:#f3f7ff;}
+.brand b {color:#22d3ee;}
+.service-card {background:#111b2b;border:1px solid #26374e;border-radius:12px;padding:18px;margin-bottom:10px;transition:transform .18s;}
+.service-card:hover {transform:translateY(-2px);border-color:#54708f;}
+.service-name {font-size:15px;font-weight:650;color:#e5edf8;}
+.service-status {font-size:12px;margin-top:12px;font-weight:600;}
+.terminal {background:#080e18;border:1px solid #26374e;border-radius:12px;padding:14px;max-height:430px;overflow:auto;}
+.logline {font:12px/1.7 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;padding:7px;border-bottom:1px solid #182438;}
+.empty {border:1px dashed #38516a;border-radius:16px;padding:35px;background:#101a2a;color:#b8c9df;}
+</style>""", unsafe_allow_html=True)
 
-# --------------------------------------------------
-# CUSTOM STYLING
-# --------------------------------------------------
+labels = {"normal":"Normal operation", "database_failure":"Database failure", "high_cpu":"High CPU usage", "faulty_deployment":"Faulty deployment"}
+with st.sidebar:
+    st.markdown('<div class="brand"><b>◈</b> NexTrace AI</div><div class="eyebrow">INCIDENT INTELLIGENCE</div>', unsafe_allow_html=True)
+    st.divider()
+    st.caption("WORKSPACE / SIMULATION")
+    scenario = st.selectbox("Incident scenario", list(labels), format_func=labels.get, key="scenario_select", on_change=clear_previous_result)
+    run_investigation = st.button("▶ Run investigation", type="primary", use_container_width=True)
+    st.divider()
+    st.caption("ENGINE")
+    st.markdown("**NVIDIA Nemotron**  \nRule-based incident detection")
+    st.info("Sandbox environment · No live infrastructure commands are executed.")
+    st.caption("CODERED’26 / NexTrace prototype")
 
-st.markdown(
-    '<style>'
-    '.block-container { padding-top: 1.8rem; padding-bottom: 3rem; max-width: 1500px; }'
-    'html, body, [data-testid="stAppViewContainer"], [data-testid="stMarkdownContainer"], '
-    '[data-testid="stMarkdownContainer"] * { font-family: Inter, "Segoe UI", sans-serif !important; }'
-    '[data-testid="stMarkdownContainer"] h1 { font-size: 1.8rem !important; font-weight: 700 !important; }'
-    '[data-testid="stMarkdownContainer"] h2 { font-size: 1.5rem !important; font-weight: 700 !important; }'
-    '[data-testid="stMarkdownContainer"] h3 { font-size: 1.2rem !important; font-weight: 650 !important; }'
-    '[data-testid="stMarkdownContainer"] p, [data-testid="stMarkdownContainer"] li { font-size: 0.98rem !important; line-height: 1.65 !important; }'
-    '[data-testid="stMetric"] { background: #171D29; border: 1px solid #293449; padding: 16px; border-radius: 12px; }'
-    '.header-box { background: linear-gradient(110deg, #17243A, #202B43); padding: 25px; border-radius: 15px; border: 1px solid #34445F; margin-bottom: 22px; }'
-    '.header-title { font-size: 32px; font-weight: 750; color: #FFFFFF; }'
-    '.header-subtitle { color: #AAB8CC; font-size: 15px; margin-top: 4px; }'
-    '.service-card { background: #171D29; border: 1px solid #293449; border-radius: 12px; padding: 16px 12px; text-align: center; min-height: 90px; margin-bottom: 12px; }'
-    '.service-name { font-size: 15px; font-weight: 600; }'
-    '.service-status { font-size: 13px; margin-top: 9px; font-weight: 600; }'
-    '</style>',
-    unsafe_allow_html=True
-)
-
-
-# --------------------------------------------------
-# HEADER
-# --------------------------------------------------
-
-st.markdown(
-    '<div class="header-box">'
-    '<div class="header-title">🔍 NexTrace AI</div>'
-    '<div class="header-subtitle">AI-Powered Microservice Incident Investigation Platform</div>'
-    '<br>'
-    '<span style="color:#4ADE80;">● Dashboard Available</span>'
-    '&nbsp;&nbsp;&nbsp;'
-    '<span style="color:#60A5FA;">● NVIDIA Nemotron AI</span>'
-    '&nbsp;&nbsp;&nbsp;'
-    '<span style="color:#A78BFA;">● Rule-Based Detection</span>'
-    '</div>',
-    unsafe_allow_html=True
-)
-
-
-# --------------------------------------------------
-# SIDEBAR
-# --------------------------------------------------
-
-st.sidebar.title("NexTrace Controls")
-st.sidebar.subheader("Investigation")
-
-scenario = st.sidebar.selectbox(
-    "Select Incident Scenario",
-    [
-        "normal",
-        "database_failure",
-        "high_cpu",
-        "faulty_deployment"
-    ],
-    key="scenario_select",
-    on_change=clear_previous_result
-)
-
-run_investigation = st.sidebar.button(
-    "🚀 Run Investigation",
-    type="primary",
-    use_container_width=True
-)
-
-st.sidebar.divider()
-st.sidebar.subheader("About NexTrace")
-st.sidebar.caption(
-    "NexTrace analyses simulated system logs and metrics, "
-    "then uses AI to generate an evidence-based incident report."
-)
-st.sidebar.caption("Environment: Simulated microservices")
-
-
-# --------------------------------------------------
-# HELPER FUNCTIONS
-# --------------------------------------------------
+st.markdown('<div class="hero"><div class="eyebrow">NEXTRACE / OPERATIONS WORKSPACE</div><h1>Incident Command Center</h1><p>Detect anomalies. Investigate root causes. Review recovery actions.</p><span class="badge">● Simulation environment</span><span class="badge">✦ Nemotron AI</span><span class="badge">Human approval required</span></div>', unsafe_allow_html=True)
 
 def get_severity(incident_scenario: str) -> str:
     severity_map = {
@@ -197,24 +146,6 @@ def get_status_color(status: str) -> str:
     return colors.get(status, "#AAB8CC")
 
 
-# --------------------------------------------------
-# PLATFORM OVERVIEW
-# --------------------------------------------------
-
-st.subheader("Platform Overview")
-
-total_investigations = len(st.session_state.history)
-
-overview_cols = st.columns(4)
-overview_cols[0].metric("Platform Status", "Online")
-overview_cols[1].metric("Available Scenarios", "4")
-overview_cols[2].metric("AI Engine", "Nemotron")
-overview_cols[3].metric("Session Investigations", total_investigations)
-
-
-# --------------------------------------------------
-# RUN INVESTIGATION
-# --------------------------------------------------
 
 if run_investigation:
     try:
@@ -252,283 +183,222 @@ if run_investigation:
         st.error(f"Investigation failed: {error}")
 
 
-# --------------------------------------------------
-# DISPLAY LATEST INVESTIGATION
-# --------------------------------------------------
+
 
 result = st.session_state.latest_incident
+status = st.session_state.remediation_status
+is_remediated = status == "approved"
+services = get_service_status(result["scenario"], is_remediated) if result else {}
+cols = st.columns(4)
+cols[0].metric("Workspace", "Ready")
+cols[1].metric("Healthy services", f"{sum(v == 'Healthy' for v in services.values())}/6" if result else "—")
+cols[2].metric("Incident severity", ("Resolved (sim.)" if is_remediated else result["severity"]) if result else "—")
+cols[3].metric("Investigations", len(st.session_state.history))
 
 if result:
-    is_remediated = st.session_state.remediation_status == "approved"
+    st.download_button("⬇ Download investigation report", data=result["report"], file_name=f"{result['scenario']}_investigation.txt", mime="text/plain", key="main_report_download", use_container_width=True)
 
-    st.divider()
-    st.subheader("Incident Overview")
-
-    incident_cols = st.columns(3)
-    incident_cols[0].metric("Selected Scenario", result["scenario"])
-    incident_cols[1].metric("Detected Incident", result["detected"])
-    incident_cols[2].metric(
-        "Severity",
-        "Resolved" if is_remediated else result["severity"]
-    )
-
-    if is_remediated:
-        st.success("✅ Human-approved remediation executed. All microservices have recovered to Healthy.")
-    elif result["scenario"] == "normal" and result["detected"] == "normal":
-        st.success("No abnormal activity detected in this scenario.")
-    elif result["detected"] == result["scenario"]:
-        st.warning(f"Incident detected: {result['detected']}")
+overview, topology, logs_tab, ai_tab, fix_tab, history_tab = st.tabs(["Overview", "Service topology", "Event logs", "AI investigation", "Remediation", "History"])
+with overview:
+    if not result:
+        st.markdown('<div class="empty"><div class="eyebrow">01 / GET STARTED</div><h2>Ready for your first investigation</h2><p>Choose a scenario in the sidebar and run an investigation to unlock system metrics, service topology and AI analysis.</p></div>', unsafe_allow_html=True)
+        st.subheader("Available simulations")
+        for col, (name, label) in zip(st.columns(4), labels.items()):
+            with col:
+                st.markdown(f'<div class="service-card"><div class="service-name">{label}</div><div class="service-status" style="color:#67e8f9">{get_severity(name)} severity</div></div>', unsafe_allow_html=True)
     else:
-        st.error(
-            f"Detection mismatch: expected {result['scenario']}, "
-            f"but detected {result['detected']}."
+        st.subheader(labels.get(result["scenario"], result["scenario"]))
+        st.caption(f"Investigation recorded at {result['timestamp']}")
+        if is_remediated:
+            st.success("Simulated recovery approved. Displayed recovery metrics are illustrative, not measured.")
+        elif result["detected"] != result["scenario"]:
+            st.error(f"Detection mismatch: expected {result['scenario']}, detected {result['detected']}.")
+        elif result["scenario"] == "normal":
+            st.success("No abnormal activity detected.")
+        else:
+            st.warning(f"Incident detected: {result['detected']}")
+        st.subheader("System telemetry")
+        metrics = result["metrics"]
+        for col, (label, key, unit, recovery) in zip(st.columns(4), [("CPU usage","cpu_usage","%",18),("Response time","response_time"," ms",85),("DB connections","database_connections","",24),("Error rate","error_rate","%",0.0)]):
+            value = recovery if is_remediated else metrics.get(key)
+            col.metric(label, f"{value}{unit}" if value is not None else "—")
+        st.subheader("Performance charts")
+        st.caption("Incident snapshot compared with the illustrative recovery target. These are not live time-series measurements.")
+        chart_cols = st.columns(2)
+        for i, (label, key, unit, target) in enumerate([
+            ("CPU usage", "cpu_usage", "%", 18),
+            ("Response time", "response_time", "ms", 85),
+            ("Database connections", "database_connections", "connections", 24),
+            ("Error rate", "error_rate", "%", 0.0),
+        ]):
+            with chart_cols[i % 2]:
+                st.markdown(f"**{label} ({unit})**")
+                observed = pd.to_numeric(metrics.get(key), errors="coerce")
+                if pd.notna(observed):
+                    comparison = pd.DataFrame({label: [observed, target]}, index=["Incident", "Simulated recovery" if is_remediated else "Recovery target"])
+                    st.bar_chart(comparison, height=210)
+                else:
+                    st.caption("Metric unavailable for this incident.")
+        st.subheader("Microservice health")
+        st.caption("Scenario-based status · simulated environment")
+        service_cols = st.columns(3)
+        for i, (service, health) in enumerate(services.items()):
+            with service_cols[i % 3]:
+                st.markdown(f'<div class="service-card" style="border-left:3px solid {get_status_color(health)}"><div class="service-name">{service}</div><div class="service-status" style="color:{get_status_color(health)}">● {health}</div></div>', unsafe_allow_html=True)
+def render_topology():
+    st.subheader("Service dependency map")
+    if not result:
+        st.info("Run an investigation to view the topology.")
+    else:
+        service_status = services
+        node_colors = {
+            "Healthy": "#173D32",
+            "Down": "#6B2028",
+            "Affected": "#6B2028",
+            "Degraded": "#654A16",
+            "At Risk": "#654A16"
+        }
+
+        node_borders = {
+            "Healthy": "#4ADE80",
+            "Down": "#F87171",
+            "Affected": "#F87171",
+            "Degraded": "#FBBF24",
+            "At Risk": "#FBBF24"
+        }
+
+        def graph_node(service: str, node_id: str) -> str:
+            status = service_status[service]
+            fill = node_colors.get(status, "#293449")
+            border = node_borders.get(status, "#AAB8CC")
+            label = f"{service}\\n[{status}]"
+            return f'{node_id} [label="{label}", fillcolor="{fill}", color="{border}"];'
+
+        dot = f"""
+        digraph NexTrace {{
+            graph [
+                bgcolor="transparent",
+                rankdir=LR,
+                pad="0.35",
+                nodesep="0.65",
+                ranksep="0.9",
+                splines=polyline
+            ];
+            node [
+                shape=box,
+                style="rounded,filled",
+                fontname="Arial",
+                fontsize=11,
+                fontcolor="#F3F4F6",
+                penwidth=2,
+                margin="0.22,0.14"
+            ];
+            edge [
+                color="#8291A8",
+                penwidth=1.8,
+                arrowsize=0.8
+            ];
+
+            {graph_node("Authentication", "auth")}
+            {graph_node("Product Service", "product")}
+            {graph_node("Cart Service", "cart")}
+            {graph_node("Order Service", "orders")}
+            {graph_node("Payment Service", "payment")}
+            {graph_node("Database Service", "database")}
+
+            cart -> product;
+            cart -> database;
+            orders -> payment;
+            orders -> database;
+            payment -> database;
+
+            {{ rank=same; auth; product; }}
+        }}
+        """
+
+        st.graphviz_chart(dot, use_container_width=True)
+
+        st.caption(
+            "Arrows represent logical service dependencies. "
+            "Authentication is shown separately because no dependency "
+            "for it is defined in the current simulation."
         )
 
-    # --------------------------------------------------
-    # PERFORMANCE METRICS
-    # --------------------------------------------------
-
-    st.divider()
-    st.subheader("System Performance Metrics")
-
-    metrics = result["metrics"]
-    metric_cols = st.columns(4)
-
-    metric_cols[0].metric(
-        "CPU Usage",
-        f"{18 if is_remediated else metrics.get('cpu_usage', 0)}%"
-    )
-    metric_cols[1].metric(
-        "Response Time",
-        f"{85 if is_remediated else metrics.get('response_time', 0)} ms"
-    )
-    metric_cols[2].metric(
-        "Database Connections",
-        24 if is_remediated else metrics.get("database_connections", 0)
-    )
-    metric_cols[3].metric(
-        "Error Rate",
-        f"{0.0 if is_remediated else metrics.get('error_rate', 0)}%"
-    )
-
-    # --------------------------------------------------
-    # MICROSERVICE HEALTH
-    # --------------------------------------------------
-
-    st.divider()
-    st.subheader("Microservice Health")
-    st.caption("Scenario-based service status for this simulated environment.")
-
-    service_status = get_service_status(result["scenario"], remediated=is_remediated)
-    service_columns = st.columns(3)
-
-    for index, (service, status) in enumerate(service_status.items()):
-        color = get_status_color(status)
-        with service_columns[index % 3]:
-            st.markdown(
-                f'<div class="service-card">'
-                f'<div class="service-name">{service}</div>'
-                f'<div class="service-status" style="color:{color};">● {status}</div>'
-                f'</div>',
+        legend_cols = st.columns(5)
+        legend_items = [
+            ("Healthy", "#4ADE80"),
+            ("Degraded", "#FBBF24"),
+            ("At Risk", "#FBBF24"),
+            ("Affected", "#F87171"),
+            ("Down", "#F87171")
+        ]
+        for column, (label, color) in zip(legend_cols, legend_items):
+            column.markdown(
+                f'<span style="color:{color};">●</span> {label}',
                 unsafe_allow_html=True
             )
 
-    # --------------------------------------------------
-    # SERVICE DEPENDENCY MAP
-    # --------------------------------------------------
+with overview:
+    if result:
+        render_topology()
+with topology:
+    render_topology()
 
-    st.divider()
-    st.subheader("Service Dependency Map")
-    st.caption("Logical dependencies represented by the NexTrace simulation.")
-
-    node_colors = {
-        "Healthy": "#173D32",
-        "Down": "#6B2028",
-        "Affected": "#6B2028",
-        "Degraded": "#654A16",
-        "At Risk": "#654A16"
-    }
-
-    node_borders = {
-        "Healthy": "#4ADE80",
-        "Down": "#F87171",
-        "Affected": "#F87171",
-        "Degraded": "#FBBF24",
-        "At Risk": "#FBBF24"
-    }
-
-    def graph_node(service: str, node_id: str) -> str:
-        status = service_status[service]
-        fill = node_colors.get(status, "#293449")
-        border = node_borders.get(status, "#AAB8CC")
-        label = f"{service}\\n[{status}]"
-        return f'{node_id} [label="{label}", fillcolor="{fill}", color="{border}"];'
-
-    dot = f"""
-    digraph NexTrace {{
-        graph [
-            bgcolor="transparent",
-            rankdir=LR,
-            pad="0.35",
-            nodesep="0.65",
-            ranksep="0.9",
-            splines=polyline
-        ];
-        node [
-            shape=box,
-            style="rounded,filled",
-            fontname="Arial",
-            fontsize=11,
-            fontcolor="#F3F4F6",
-            penwidth=2,
-            margin="0.22,0.14"
-        ];
-        edge [
-            color="#8291A8",
-            penwidth=1.8,
-            arrowsize=0.8
-        ];
-
-        {graph_node("Authentication", "auth")}
-        {graph_node("Product Service", "product")}
-        {graph_node("Cart Service", "cart")}
-        {graph_node("Order Service", "orders")}
-        {graph_node("Payment Service", "payment")}
-        {graph_node("Database Service", "database")}
-
-        cart -> product;
-        cart -> database;
-        orders -> payment;
-        orders -> database;
-        payment -> database;
-
-        {{ rank=same; auth; product; }}
-    }}
-    """
-
-    st.graphviz_chart(dot, use_container_width=True)
-
-    st.caption(
-        "Arrows represent logical service dependencies. "
-        "Authentication is shown separately because no dependency "
-        "for it is defined in the current simulation."
-    )
-
-    legend_cols = st.columns(5)
-    legend_items = [
-        ("Healthy", "#4ADE80"),
-        ("Degraded", "#FBBF24"),
-        ("At Risk", "#FBBF24"),
-        ("Affected", "#F87171"),
-        ("Down", "#F87171")
-    ]
-    for column, (label, color) in zip(legend_cols, legend_items):
-        column.markdown(
-            f'<span style="color:{color};">●</span> {label}',
-            unsafe_allow_html=True
-        )
-
-    # --------------------------------------------------
-    # INCIDENT LOGS
-    # --------------------------------------------------
-
-    st.divider()
-    st.subheader("Incident Logs")
-
-    if not result["logs"]:
-        st.caption("No logs emitted for this scenario.")
+with logs_tab:
+    st.subheader("Event stream")
+    if not result or not result["logs"]:
+        st.caption("No event logs available.")
     else:
+        search = st.text_input("Search logs", placeholder="Filter by service, message or keyword")
+        level = st.selectbox("Log level", ["All", "Error", "Warning", "Info"])
+        rows = []
         for log in result["logs"]:
-            upper_log = log.upper()
-            if "ERROR" in upper_log or "CRITICAL" in upper_log:
-                st.error(log)
-            elif "WARNING" in upper_log or "WARN" in upper_log:
-                st.warning(log)
-            else:
-                st.info(log)
-
-    # --------------------------------------------------
-    # AI INVESTIGATION REPORT
-    # --------------------------------------------------
-
-    st.divider()
-    st.subheader("NexTrace AI Investigation")
-    st.caption("Evidence-based incident analysis generated by NVIDIA Nemotron.")
-
-    with st.container(border=True):
-        st.markdown(result["report"])
-
-    # --------------------------------------------------
-    # HUMAN-IN-THE-LOOP REMEDIATION GATE
-    # --------------------------------------------------
-
-    if result["scenario"] != "normal":
-        st.divider()
-        st.subheader("Human-in-the-Loop Remediation Control")
-        st.caption("AI proposes a remediation action, while human operators retain final execution approval.")
-
-        plan = get_recommended_remediation(result["scenario"])
-
+            log = str(log)
+            upper = log.upper()
+            kind = "Error" if "ERROR" in upper or "CRITICAL" in upper else "Warning" if "WARN" in upper else "Info"
+            if (level == "All" or level == kind) and search.lower() in log.lower():
+                color = {"Error":"#f87171", "Warning":"#fbbf24", "Info":"#93c5fd"}[kind]
+                rows.append(f'<div class="logline" style="color:{color}">{escape(log)}</div>')
+        st.caption(f"{len(rows)} matching events · original investigation snapshot")
+        st.markdown('<div class="terminal">'+(''.join(rows) or 'No matching events.')+'</div>', unsafe_allow_html=True)
+with ai_tab:
+    st.subheader("✦ Nemotron investigation")
+    if result:
+        st.caption("AI-generated analysis of the original incident; verify recommendations before use.")
         with st.container(border=True):
-            st.markdown(f"**Proposed Action:** {plan['action']}")
+            st.markdown(result["report"])
+        st.download_button("Download investigation report", data=result["report"], file_name=f"{result['scenario']}_investigation.txt", mime="text/plain", key="ai_report_download", use_container_width=True)
+    else:
+        st.info("Run an investigation to generate an AI report.")
+with fix_tab:
+    st.subheader("Human approval gate")
+    st.caption("Scenario-based remediation proposal · simulation only")
+    if not result or result["scenario"] == "normal":
+        st.info("No remediation plan is required for the current workspace state.")
+    else:
+        plan = get_recommended_remediation(result["scenario"])
+        with st.container(border=True):
+            st.markdown(f"### {plan['action']}")
+            st.markdown(f"**Estimated risk:** {plan['risk']}  \n**Expected impact:** {plan['impact']}")
             st.code(plan["command"], language="bash")
-            st.markdown(f"**Blast Radius / Risk:** `{plan['risk']}` — {plan['impact']}")
-
-            btn_cols = st.columns([1, 1, 2])
-            if btn_cols[0].button(
-                "✅ Approve & Execute Fix",
-                type="primary",
-                disabled=is_remediated,
-                use_container_width=True
-            ):
+            st.warning("Reference command only. Approval updates simulated state; it does not run Kubernetes commands.")
+            if status == "approved":
+                st.success("Approved · simulated recovery displayed.")
+            elif status == "rejected":
+                st.error("Rejected by operator · manual review required.")
+            a,b = st.columns(2)
+            if a.button("Approve simulated recovery", type="primary", disabled=is_remediated, use_container_width=True):
                 st.session_state.remediation_status = "approved"
                 st.rerun()
-
-            if btn_cols[1].button(
-                "✖ Reject Plan",
-                disabled=is_remediated,
-                use_container_width=True
-            ):
+            if b.button("Reject plan", disabled=is_remediated or status == "rejected", use_container_width=True):
                 st.session_state.remediation_status = "rejected"
-                st.warning("Remediation rejected by operator. Manual intervention required.")
-
-    # --------------------------------------------------
-    # DOWNLOAD REPORT
-    # --------------------------------------------------
-
-    st.divider()
-    st.download_button(
-        label="📥 Download Investigation Report",
-        data=result["report"],
-        file_name=f"{result['scenario']}_investigation.txt",
-        mime="text/plain",
-        use_container_width=True
-    )
-
-else:
-    st.info(
-        "Select an incident scenario in the sidebar "
-        "and click 'Run Investigation' to begin."
-    )
-
-
-# --------------------------------------------------
-# INVESTIGATION HISTORY
-# --------------------------------------------------
-
+                st.rerun()
+with history_tab:
+    st.subheader("Investigation history")
+    if st.session_state.history:
+        df = pd.DataFrame(st.session_state.history)
+        st.dataframe(df, use_container_width=True, hide_index=True)
+        st.download_button("Export session history", df.to_csv(index=False), "nextrace_history.csv", "text/csv")
+    else:
+        st.caption("No investigations recorded in this session yet.")
 st.divider()
-st.subheader("Investigation History")
-
-if st.session_state.history:
-    history_df = pd.DataFrame(st.session_state.history)
-    st.dataframe(history_df, use_container_width=True, hide_index=True)
-else:
-    st.caption("No investigations recorded in this session yet.")
-
-
-# --------------------------------------------------
-# FOOTER
-# --------------------------------------------------
-
-st.divider()
-st.caption("NexTrace AI | CODERED'26 | AI Incident Investigation Prototype")
